@@ -1,6 +1,6 @@
 # Configuration
 
-<!-- sources: src/timesheet/config.py, src/timesheet/service/main.py, src/timesheet/service/auth.py, src/timesheet/service/store.py, src/timesheet/service/delivery.py, src/timesheet/collectors/mcp_client.py, src/timesheet/collectors/m365_graph.py, src/timesheet/collectors/m365_mcp.py, src/timesheet/run.py, .env.example -->
+<!-- sources: src/timesheet/config.py, src/timesheet/service/main.py, src/timesheet/service/auth.py, src/timesheet/service/store.py, src/timesheet/service/delivery.py, src/timesheet/collectors/mcp_client.py, src/timesheet/collectors/m365_graph.py, src/timesheet/collectors/m365_mcp.py, src/timesheet/run.py, src/timesheet/service/security.py, src/timesheet/service/users.py, .env.example -->
 
 Every setting the service reads, with its type, default, and effect. Copy `.env.example` to `.env` as a starting point: only the first group is required.
 
@@ -16,6 +16,7 @@ The service refuses to start without `SECRET_KEY`. The other three are required 
 | `PUBLIC_URL` | string | `http://localhost:8000` | The base URL the service is reachable at. Sets the OAuth callback to `<PUBLIC_URL>/auth/callback`, makes session cookies `Secure` when the scheme is `https`, and appears in delivered messages. |
 | `GITHUB_OAUTH_CLIENT_ID` | string | none | GitHub OAuth app client ID. Register the app at **Settings → Developer settings → OAuth Apps** with `<PUBLIC_URL>/auth/callback` as the callback URL. |
 | `GITHUB_OAUTH_CLIENT_SECRET` | string | none | GitHub OAuth app client secret. |
+| `DOWNLOAD_SIGNING_KEY` | string | none | Optional key for signing download links (the `.xlsx` links in delivered mail). When set, it replaces `SECRET_KEY` for that one purpose. Without it, `SECRET_KEY` is used, and the service refuses to sign a link if neither is set. |
 | `GITHUB_HOST` | string | `github.com` | The GitHub hostname to authenticate against. Set to your GHE Cloud domain (e.g. `acme.ghe.com`) or Enterprise Server hostname (e.g. `github.acme.internal`). A `.ghe.com` domain is GitHub-operated and has no `/api/v3`, so it must not be treated as an Enterprise Server. |
 | `GITHUB_OAUTH_SCOPES` | string | `read:user user:email repo read:org` | OAuth scopes to request. The `repo` scope lets the commit search see private repositories. Remove it if you only track public work. |
 
@@ -82,6 +83,7 @@ The values below are starting defaults for every new account. Each account overr
 | `EARLIEST_START_FLOOR` | string | `06:00` | The day never opens before this time regardless of activity. |
 | `DAY_ROLLOVER_HOUR` | int | `5` | Work before this hour is credited to the previous calendar day (a 01:00 commit is last night's work). |
 | `MIN_DAY_MINUTES` | int | `480` | Minimum day length in minutes. A day driven by heavy activity is allowed to run longer. |
+| `ADMIN_FLOOR_MINUTES` | int | `30` | Admin time every day carries, whatever the activity. It is held back from the sessions and the correspondence, so a day always has some admin in it. Range 0 to 480. |
 | `ROTA_ENABLED` | bool | `false` | Add a fixed morning on-call slot. Off by default because most people don't have one. |
 | `ROTA_MINUTES` | int | `75` | Duration of the on-call slot in minutes. |
 | `INCLUDE_REVIEWS` | bool | `true` | Credit PR reviews. Reviews require a per-PR API call, so they run in the background refresh only. |
@@ -95,6 +97,7 @@ The values below are starting defaults for every new account. Each account overr
 | --- | --- | --- | --- |
 | `BACKFILL_WEEKS` | int | `6` | How many recent weeks the scheduled run reconstructs if they are not yet stored. |
 | `LIVE_MAX_AGE_SECONDS` | int | `900` | How long the refresh job's copy of the current week is served before a page view rebuilds it live. Set this to roughly your refresh interval. |
+| `LOG_LEVEL` | string | `INFO` | Log level for the `timesheet.run` CLI and the collector modules, passed to Python's `logging` (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 
 ## Delivery
 

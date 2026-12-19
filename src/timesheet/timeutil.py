@@ -1,6 +1,7 @@
 """Time formatting, snapping, and interval arithmetic — no external deps."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 
 Interval = tuple[datetime, datetime]
@@ -13,9 +14,19 @@ def hm(minutes: int) -> str:
     return f"{minutes // 60}:{minutes % 60:02d}"
 
 
+_HHMM = re.compile(r"(\d{1,2}):(\d{2})", re.ASCII)
+
+
 def parse_hhmm(s: str) -> int:
-    h, m = s.split(":")
-    return int(h) * 60 + int(m)
+    """'H:MM' or 'HH:MM' (surrounding whitespace allowed) -> minutes since midnight.
+    Anything else raises ValueError quoting the input."""
+    match = _HHMM.fullmatch(s.strip()) if isinstance(s, str) else None
+    if match is None:
+        raise ValueError(f"invalid time {s!r}: expected HH:MM")
+    h, m = int(match.group(1)), int(match.group(2))
+    if h > 23 or m > 59:
+        raise ValueError(f"invalid time {s!r}: expected HH:MM")
+    return h * 60 + m
 
 
 def snap(dt: datetime, step: int) -> datetime:

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-18",
+  "generated": "2026-12-23",
   "version": "0.3.8",
   "description": "Reconstructs a working week from calendar, mail, chat, and GitHub activity; renders HTML and XLSX.",
   "entry_points": {
@@ -31,8 +31,8 @@
         "role": "Named period helpers (this-week, last-week, etc.), date parsing, Mon-Sun week iteration."
       },
       "src/timesheet/timeutil.py": {
-        "lines": 64,
-        "role": "Time arithmetic: hm(), snap to grid, overlap clipping."
+        "lines": 75,
+        "role": "Time arithmetic: hm(), parse_hhmm(), snap to grid, interval subtraction, free-interval and overlap resolution."
       },
       "src/timesheet/i18n.py": {
         "lines": 265,

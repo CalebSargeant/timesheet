@@ -14,7 +14,7 @@ Before locating unfamiliar code, read `./PROJECT_INDEX.json` first.
 pip install -e ".[dev]"
 pytest -q                          # full suite
 ruff check .                       # lint
-ruff format .                      # format (CI runs --check)
+ruff format .                      # format (not checked in CI; CI runs ruff check src tests)
 
 # Offline demo (no network, no account)
 python -m timesheet.demo tests/fixtures/week_2026-07-20.json out/

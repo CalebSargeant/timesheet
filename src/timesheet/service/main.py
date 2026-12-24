@@ -332,11 +332,15 @@ def callback(code: str = Query(default=""), state: str = Query(default="")):
         user = auth.upsert(_store, _provider, _policy, profile, email, orgs, tz=_env_cfg.tz)
     # The exception text can carry upstream response bodies and config hints, so
     # the page gets a fixed sentence and the real reason goes to the server log.
-    except auth.NotAllowed:
-        log.warning("sign-in refused by access policy", exc_info=True)
+    except auth.NotAllowed as e:
+        # A refusal is policy working, not a fault: keep the reason, drop the trace.
+        log.info("sign-in refused by access policy: %s", e)
+        error = "This account is not admitted to this deployment. Ask its owner for access."
+        if _policy.mode == "org":
+            error += (" GitHub only reports an organisation when your membership is public"
+                      " or the organisation has approved this OAuth app.")
         return HTMLResponse(web.landing(
-            policy_line=_policy.describe(), configured=True,
-            error="This account is not admitted to this deployment. Ask its owner for access."),
+            policy_line=_policy.describe(), configured=True, error=error),
             status_code=403)
     except auth.AuthError:
         log.warning("sign-in could not be completed", exc_info=True)

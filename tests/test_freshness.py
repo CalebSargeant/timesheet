@@ -124,7 +124,9 @@ def test_a_collector_that_raises_is_reported_not_swallowed(main, monkeypatch):
     monkeypatch.setattr(main, "collect", _boom)
     days, notes = main._week_days(user, Config(tz="Europe/Amsterdam"), MONDAY)
     assert days == []
-    assert any("fell over" in n for n in notes)
+    # The failure is reported, but the exception text stays in the log.
+    assert any("could not build this week" in n for n in notes)
+    assert not any("fell over" in n for n in notes)
 
 
 def test_a_thin_live_week_beats_a_stale_stored_one(main, monkeypatch):

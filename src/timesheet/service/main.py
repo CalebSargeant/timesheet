@@ -622,9 +622,15 @@ def _back_url(back: str, query: str, key: str, text: str) -> str:
 # that text can carry an upstream JSON body or a config hint. Order matters — the
 # first match wins.
 _SEND_FAILURES = (
-    (("switched off",),
+    # `held back` first: its reason embeds free text that can contain any other needle.
+    (("held back",),
+     "Not sent: part of the week could not be read. The account holder has been told why."),
+    (("on this deployment",),
+     "Teams delivery is switched off on this deployment. Ask your administrator, "
+     "or send by email."),
+    (("delivery is switched off for this account",),
      "Delivery is switched off for this account."),
-    (("ChatMessage.Send", "Missing scope"),
+    (("Missing scope ChatMessage.Send",),
      "Teams refused the message: the connector lacks the ChatMessage.Send permission. "
      "Ask your administrator to grant it, or send by email."),
     (("not connected",),
@@ -634,8 +640,6 @@ _SEND_FAILURES = (
      "This deployment has no mail server configured."),
     (("no recipient",),
      "No recipient is set for this delivery channel."),
-    (("held back",),
-     "Not sent: part of the week could not be read. The account holder has been told why."),
 )
 SEND_FAILED = "Sending failed. Check the server logs for details."
 
@@ -682,7 +686,7 @@ def deliver_now(csrf: str = Form(default=""), period: str = Form(default="this-w
     if result.sent:
         return _redirect(_back_url(back, query, "message", result.describe()))
     # The reason goes to the server log only; the redirect carries a fixed sentence.
-    log.warning("manual send not delivered: %s", result.describe())
+    log.warning("manual send not delivered: %r", result.describe())
     return _redirect(_back_url(back, query, "error", safe_send_message(result)))
 
 
@@ -701,8 +705,10 @@ def deliver_test(csrf: str = Form(default=""), to: str = Form(default=""),
     xlsx = render_xlsx.build_week(days, locale=cfg.strings) if days else b""
     result = delivery.send_test(user, to=to.strip(), public_url=_public_url, xlsx=xlsx)
     key = "message" if result.sent else "error"
+    if not result.sent:
+        log.warning("test send not delivered: %r", result.describe())
     text = (f"test message sent to {result.target} — check that it arrives"
-            if result.sent else result.describe())
+            if result.sent else safe_send_message(result))
     return _redirect(f"/connections?{key}={quote(text, safe='')}")
 
 

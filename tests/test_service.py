@@ -542,12 +542,44 @@ def test_a_missing_teams_scope_gets_its_fixed_actionable_message(
     assert reason in caplog.text
 
 
-def test_a_failed_send_message_is_shown_escaped_on_the_page(app, client, monkeypatch, caplog):
+@pytest.mark.parametrize("reason,expected", [
+    ("delivery is switched off for this account", "switched off for this account"),
+    ("Teams delivery is switched off on this deployment \u2014 set TIMESHEET_CHAT=true only "
+     "if your tenant grants the connector ChatMessage.Send", "off on this deployment"),
+    ("FORBIDDEN: Missing scope ChatMessage.Send", "lacks the ChatMessage.Send"),
+    ("Microsoft is not connected for this account", "Microsoft is not connected"),
+    ("this deployment has no mail server configured", "no mail server configured"),
+    ("no recipient configured for email", "No recipient is set"),
+    ("held back, part of the week could not be read: Missing scope x; not connected",
+     "part of the week could not be read"),
+])
+def test_each_known_failure_gets_its_own_fixed_sentence(
+        app, client, monkeypatch, caplog, reason, expected):
+    from urllib.parse import unquote
+    r = _failed_send(app, client, monkeypatch, reason, caplog)
+    assert expected in unquote(r.headers["location"].replace("+", " "))
+
+
+def test_a_failed_send_message_is_shown_escaped_on_the_page(app, client):
     sign_in(app, client, delivery_channel="email", delivery_enabled=True,
             manager_email="boss@example.invalid")
     r = client.get("/?error=%3Cscript%3Ex%3C%2Fscript%3E")
     assert "<script>x</script>" not in r.text
     assert "&lt;script&gt;" in r.text
+
+
+def test_a_successful_manual_send_still_reports_what_was_sent(app, client, monkeypatch):
+    from urllib.parse import unquote
+
+    from timesheet.service import auth, delivery
+    user = sign_in(app, client, delivery_channel="email", delivery_enabled=True,
+                   manager_email="boss@example.invalid")
+    d = delivery.Delivery("email", True, target="boss@example.invalid")
+    monkeypatch.setattr(delivery, "send", lambda *a, **k: d)
+    r = client.post("/deliver", data={"csrf": auth.csrf_token(user.id)},
+                    follow_redirects=False)
+    assert "message=" in r.headers["location"]
+    assert "boss@example.invalid" in unquote(r.headers["location"])
 
 
 def test_a_test_send_goes_to_the_account_holder_and_nobody_else(app, client, monkeypatch):

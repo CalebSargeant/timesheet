@@ -7,6 +7,7 @@ import importlib
 import json
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -169,6 +170,49 @@ def test_a_failed_week_build_does_not_leak_the_exception(app, client, monkeypatc
     assert build.problems == ("could not build this week; see the server log",)
     assert SECRET not in " ".join(build.problems)
     assert SECRET in caplog.text
+
+
+def test_a_connector_failure_on_the_connections_page_is_not_shown(
+        app, client, monkeypatch, caplog):
+    from timesheet.collectors import m365_mcp
+    from timesheet.collectors.mcp_client import McpError, McpSession
+    from timesheet.service import delivery
+    secret = "SECRET-UPSTREAM-BODY /home/op/.cache/token"
+    monkeypatch.setenv(delivery.CHAT_ENV, "true")
+
+    def _down(session=None):
+        raise McpError(secret)
+
+    monkeypatch.setattr(m365_mcp, "granted_scopes", _down)
+    sources = type("S", (), {"github": None,
+                             "m365": McpSession(tokens={"refresh_token": "r"})})()
+    monkeypatch.setattr(app, "_sources_for", lambda user: sources)
+    sign_in(app, client, delivery_channel="chat", delivery_enabled=True)
+    page = client.get("/connections")
+    assert page.status_code == 200
+    assert secret not in page.text
+    assert "could not ask Microsoft" in page.text
+    assert secret in caplog.text
+
+
+def test_a_failed_microsoft_connect_redirect_does_not_carry_the_detail(
+        app, client, monkeypatch, caplog):
+    from timesheet.collectors.mcp_client import McpError
+    from timesheet.service import mcp_connect
+    secret = "SECRET-UPSTREAM-BODY /home/op/.cache/token"
+
+    def _fail(store, uid):
+        raise McpError(secret)
+
+    monkeypatch.setattr(mcp_connect, "start", _fail)
+    monkeypatch.setattr(app.crypto, "available", lambda: True)
+    user = sign_in(app, client)
+    csrf = app.auth.csrf_token(user.id)
+    r = client.post("/connect/microsoft", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code in (302, 303)
+    assert secret not in r.headers["location"]
+    assert quote(app.MCP_FAILED, safe="") in r.headers["location"]
+    assert secret in caplog.text
 
 
 # --- the timesheet ---------------------------------------------------------

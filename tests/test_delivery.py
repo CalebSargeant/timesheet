@@ -242,6 +242,20 @@ def test_an_unreachable_connector_is_not_reported_as_a_permissions_problem(
     assert "could not ask Microsoft" in why and "read-only" not in why
 
 
+def test_the_connector_error_text_is_logged_not_returned(monkeypatch, chat_on, caplog):
+    from timesheet.collectors import m365_mcp
+    secret = "SECRET-UPSTREAM-BODY /home/op/.cache/token"
+
+    def _down(session=None):
+        raise mcp_client.McpError(secret)
+
+    monkeypatch.setattr(m365_mcp, "granted_scopes", _down)
+    why = delivery.unavailable("chat", session=McpSession(tokens={"refresh_token": "r"}))
+    assert secret not in why
+    assert "could not ask Microsoft" in why
+    assert secret in caplog.text
+
+
 # --- Teams delivery is off unless a deployment says otherwise ---------------
 
 

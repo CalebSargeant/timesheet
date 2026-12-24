@@ -57,6 +57,10 @@ from .store import GITHUB, MICROSOFT, make_store
 
 log = logging.getLogger(__name__)
 
+# Shown to the user when the MCP connector fails; the upstream detail (response
+# bodies, hosts, config hints) stays in the server log.
+MCP_FAILED = "Microsoft could not be reached. Try again; the server log has the detail."
+
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 # How long the scheduled refresh's copy of the in-progress week is served before
@@ -516,8 +520,9 @@ def connect_microsoft(csrf: str = Form(default=""),
         return _redirect("/connections?error=SECRET_KEY+is+not+configured")
     try:
         pending = mcp_connect.start(_store, user.id)
-    except McpError as e:
-        return _redirect(f"/connections?error={quote(str(e)[:300], safe='')}")
+    except McpError:
+        log.warning("could not start the Microsoft connection", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_FAILED, safe='')}")
     return HTMLResponse(web.device_code(user, csrf=auth.csrf_token(user.id),
                                         **pending.public()))
 
@@ -529,8 +534,9 @@ def poll_microsoft(ts_session: str | None = Cookie(default=None)):
         done = mcp_connect.finish(_store, user.id)
     except McpAuthError as e:
         return JSONResponse({"done": False, "error": str(e)[:200]})
-    except McpError as e:
-        return JSONResponse({"done": False, "error": str(e)[:200]})
+    except McpError:
+        log.warning("Microsoft sign-in poll failed", exc_info=True)
+        return JSONResponse({"done": False, "error": MCP_FAILED})
     return JSONResponse({"done": bool(done)})
 
 
@@ -543,8 +549,9 @@ def finish_microsoft(csrf: str = Form(default=""),
     try:
         if mcp_connect.finish(_store, user.id):
             return _redirect("/connections?message=Microsoft+connected")
-    except McpError as e:
-        return _redirect(f"/connections?error={quote(str(e)[:300], safe='')}")
+    except McpError:
+        log.warning("Microsoft sign-in finish failed", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_FAILED, safe='')}")
     return _redirect("/connections?error=Not+approved+yet+-+try+again")
 
 

@@ -17,7 +17,7 @@ are in `.claude/`; `COMMON_MISTAKES.md` is always relevant.
 pip install -e ".[dev]"
 pytest -q
 ruff check .
-ruff format .
+ruff format .                      # format (not checked in CI; CI runs ruff check src tests)
 
 # Offline demo (no network, no account)
 python -m timesheet.demo tests/fixtures/week_2026-07-20.json out/

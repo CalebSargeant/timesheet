@@ -159,6 +159,25 @@ def test_a_refused_sign_in_does_not_show_the_internal_reason(app, client, monkey
     assert "Traceback" not in caplog.text  # a refusal is logged without a stack trace
 
 
+def test_a_bad_ingest_body_does_not_echo_the_parser_error(app, client, monkeypatch, caplog):
+    from starlette.requests import Request
+
+    from timesheet.service import security
+    async def boom(self):
+        raise ValueError(SECRET)
+    monkeypatch.setattr(Request, "json", boom)
+    monkeypatch.setattr(app._store, "get_user", lambda user_id: object())
+    caplog.set_level("WARNING")
+    r = client.post("/api/ingest", content=b"{not json",
+                    headers={"X-Account": ALICE,
+                             "X-Ingest-Token": security.ingest_token(ALICE)})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "invalid JSON"
+    assert SECRET not in r.text
+    assert "Traceback" not in r.text
+    assert SECRET in caplog.text  # the real reason still reaches the server log
+
+
 def test_a_failed_week_build_does_not_leak_the_exception(app, client, monkeypatch, caplog):
     from timesheet.service import users
     def boom(monday, cfg, sources):

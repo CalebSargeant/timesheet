@@ -749,7 +749,10 @@ async def ingest(request: Request,
     try:
         payload = await request.json()
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"invalid JSON: {e}") from e
+        # The parser's message can echo the body, so the caller gets a fixed line and
+        # the real reason goes to the server log.
+        log.warning("ingest body could not be parsed", exc_info=e)
+        raise HTTPException(status_code=400, detail="invalid JSON") from e
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="body must be a JSON object")
     cfg = _config_for(user)

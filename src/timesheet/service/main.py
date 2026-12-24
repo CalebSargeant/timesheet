@@ -56,6 +56,9 @@ from . import auth, crypto, delivery, mcp_connect, security, users, web
 from .store import GITHUB, MICROSOFT, make_store
 
 log = logging.getLogger(__name__)
+# What a client sees on a failed Microsoft sign-in; the cause is only in the server log.
+GENERIC_MS_ERROR_TEXT = "Microsoft sign-in failed - try again"
+GENERIC_MS_ERROR = "Microsoft+sign-in+failed+-+try+again"
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -516,8 +519,9 @@ def connect_microsoft(csrf: str = Form(default=""),
         return _redirect("/connections?error=SECRET_KEY+is+not+configured")
     try:
         pending = mcp_connect.start(_store, user.id)
-    except McpError as e:
-        return _redirect(f"/connections?error={quote(str(e)[:300], safe='')}")
+    except McpError:
+        log.exception("could not start the Microsoft sign-in")
+        return _redirect(f"/connections?error={GENERIC_MS_ERROR}")
     return HTMLResponse(web.device_code(user, csrf=auth.csrf_token(user.id),
                                         **pending.public()))
 
@@ -527,10 +531,9 @@ def poll_microsoft(ts_session: str | None = Cookie(default=None)):
     user = _require(ts_session)
     try:
         done = mcp_connect.finish(_store, user.id)
-    except McpAuthError as e:
-        return JSONResponse({"done": False, "error": str(e)[:200]})
-    except McpError as e:
-        return JSONResponse({"done": False, "error": str(e)[:200]})
+    except (McpAuthError, McpError):
+        log.exception("the Microsoft sign-in could not be completed")
+        return JSONResponse({"done": False, "error": GENERIC_MS_ERROR_TEXT})
     return JSONResponse({"done": bool(done)})
 
 
@@ -543,8 +546,9 @@ def finish_microsoft(csrf: str = Form(default=""),
     try:
         if mcp_connect.finish(_store, user.id):
             return _redirect("/connections?message=Microsoft+connected")
-    except McpError as e:
-        return _redirect(f"/connections?error={quote(str(e)[:300], safe='')}")
+    except McpError:
+        log.exception("the Microsoft sign-in could not be completed")
+        return _redirect(f"/connections?error={GENERIC_MS_ERROR}")
     return _redirect("/connections?error=Not+approved+yet+-+try+again")
 
 

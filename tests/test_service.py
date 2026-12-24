@@ -363,6 +363,35 @@ def test_polling_says_not_yet_while_the_human_has_not_finished(app, client, monk
     assert client.get("/connect/microsoft/poll").json() == {"done": False}
 
 
+def test_a_failed_microsoft_connect_does_not_leak_the_exception(app, client, monkeypatch, caplog):
+    user = sign_in(app, client)
+    from timesheet.collectors import mcp_client
+    from timesheet.service import auth, mcp_connect
+    def boom(store, uid):
+        raise mcp_client.McpError("secret-internal-detail")
+    monkeypatch.setattr(mcp_connect, "start", boom)
+    r = client.post("/connect/microsoft", data={"csrf": auth.csrf_token(user.id)},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    assert "Microsoft+sign-in+failed" in r.headers["location"]
+    assert "secret-internal-detail" not in r.headers["location"]
+    assert "secret-internal-detail" in caplog.text  # the real reason reaches the server log
+
+
+def test_a_failed_microsoft_poll_does_not_leak_the_exception(app, client, monkeypatch, caplog):
+    sign_in(app, client)
+    from timesheet.collectors import mcp_client
+    from timesheet.service import mcp_connect
+    def boom(store, uid):
+        raise mcp_client.McpAuthError("secret-internal-detail")
+    monkeypatch.setattr(mcp_connect, "finish", boom)
+    r = client.get("/connect/microsoft/poll")
+    assert r.status_code == 200
+    assert r.json() == {"done": False, "error": "Microsoft sign-in failed - try again"}
+    assert "secret-internal-detail" not in r.text
+    assert "secret-internal-detail" in caplog.text
+
+
 def test_a_completed_sign_in_stores_the_token_encrypted(app, client, monkeypatch):
     user = sign_in(app, client)
     from timesheet.collectors import mcp_client

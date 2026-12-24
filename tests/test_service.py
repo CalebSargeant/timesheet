@@ -215,6 +215,23 @@ def test_a_failed_microsoft_connect_redirect_does_not_carry_the_detail(
     assert secret in caplog.text
 
 
+def test_an_auth_refusal_on_poll_shows_fixed_text_and_logs_the_detail(
+        app, client, monkeypatch, caplog):
+    from timesheet.collectors.mcp_client import McpAuthError
+    from timesheet.service import mcp_connect
+    secret = "SECRET-UPSTREAM-BODY /home/op/.cache/token"
+
+    def _refused(store, uid):
+        raise McpAuthError(secret)
+
+    monkeypatch.setattr(mcp_connect, "finish", _refused)
+    sign_in(app, client)
+    r = client.get("/connect/microsoft/poll")
+    assert secret not in r.text
+    assert r.json()["error"] == app.MCP_AUTH_FAILED
+    assert secret in caplog.text
+
+
 # --- the timesheet ---------------------------------------------------------
 
 

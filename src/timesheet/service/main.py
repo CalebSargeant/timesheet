@@ -60,6 +60,7 @@ log = logging.getLogger(__name__)
 # Shown to the user when the MCP connector fails; the upstream detail (response
 # bodies, hosts, config hints) stays in the server log.
 MCP_FAILED = "Microsoft could not be reached. Try again; the server log has the detail."
+MCP_AUTH_FAILED = "The sign-in code expired or was refused. Start again."
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -520,6 +521,9 @@ def connect_microsoft(csrf: str = Form(default=""),
         return _redirect("/connections?error=SECRET_KEY+is+not+configured")
     try:
         pending = mcp_connect.start(_store, user.id)
+    except McpAuthError:
+        log.warning("Microsoft refused the sign-in start", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_AUTH_FAILED, safe='')}")
     except McpError:
         log.warning("could not start the Microsoft connection", exc_info=True)
         return _redirect(f"/connections?error={quote(MCP_FAILED, safe='')}")
@@ -532,8 +536,9 @@ def poll_microsoft(ts_session: str | None = Cookie(default=None)):
     user = _require(ts_session)
     try:
         done = mcp_connect.finish(_store, user.id)
-    except McpAuthError as e:
-        return JSONResponse({"done": False, "error": str(e)[:200]})
+    except McpAuthError:
+        log.warning("Microsoft sign-in poll refused", exc_info=True)
+        return JSONResponse({"done": False, "error": MCP_AUTH_FAILED})
     except McpError:
         log.warning("Microsoft sign-in poll failed", exc_info=True)
         return JSONResponse({"done": False, "error": MCP_FAILED})
@@ -549,6 +554,9 @@ def finish_microsoft(csrf: str = Form(default=""),
     try:
         if mcp_connect.finish(_store, user.id):
             return _redirect("/connections?message=Microsoft+connected")
+    except McpAuthError:
+        log.warning("Microsoft sign-in finish refused", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_AUTH_FAILED, safe='')}")
     except McpError:
         log.warning("Microsoft sign-in finish failed", exc_info=True)
         return _redirect(f"/connections?error={quote(MCP_FAILED, safe='')}")

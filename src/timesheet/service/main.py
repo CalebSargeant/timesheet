@@ -178,9 +178,9 @@ def _collect(user: users.User, cfg: Config, monday: date, sources: Sources):
         return collect(monday, cfg, sources)
     # A collector can fail in as many ways as the network and a third party's
     # schema allow; one bad week must not 500 the whole page.
-    except Exception as e:
+    except Exception:
         log.warning("week %s failed for %s", monday, user.login, exc_info=True)
-        return WeekBuild(days=[], problems=(f"could not build this week: {str(e)[:200]}",))
+        return WeekBuild(days=[], problems=("could not build this week; see the server log",))
 
 
 def _current_week(user: users.User, cfg: Config, monday: date,
@@ -330,12 +330,20 @@ def callback(code: str = Query(default=""), state: str = Query(default="")):
         tokens = auth.exchange(_provider, code)
         profile, email, orgs = auth.identify(_provider, tokens["access_token"])
         user = auth.upsert(_store, _provider, _policy, profile, email, orgs, tz=_env_cfg.tz)
-    except auth.NotAllowed as e:
-        return HTMLResponse(web.landing(policy_line=_policy.describe(), configured=True,
-                                        error=str(e)), status_code=403)
-    except auth.AuthError as e:
-        return HTMLResponse(web.landing(policy_line=_policy.describe(), configured=True,
-                                        error=str(e)), status_code=502)
+    # The exception text can carry upstream response bodies and config hints, so
+    # the page gets a fixed sentence and the real reason goes to the server log.
+    except auth.NotAllowed:
+        log.warning("sign-in refused by access policy", exc_info=True)
+        return HTMLResponse(web.landing(
+            policy_line=_policy.describe(), configured=True,
+            error="This account is not admitted to this deployment. Ask its owner for access."),
+            status_code=403)
+    except auth.AuthError:
+        log.warning("sign-in could not be completed", exc_info=True)
+        return HTMLResponse(web.landing(
+            policy_line=_policy.describe(), configured=True,
+            error="Sign-in could not be completed. Please try again."),
+            status_code=502)
 
     # The OAuth token reads the user's own commits, PRs, issues and reviews — and
     # on a private-repo scope that is real access, so it is stored the same way

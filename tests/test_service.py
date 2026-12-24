@@ -442,7 +442,8 @@ def test_send_now_reports_what_actually_happened(app, client, monkeypatch):
     r = client.post("/deliver", data={"csrf": auth.csrf_token(user.id)},
                     follow_redirects=False)
     assert "error=" in r.headers["location"]
-    assert "mail+server+said+no" in r.headers["location"].replace("%20", "+")
+    assert "Sending+failed" in r.headers["location"].replace("%20", "+")
+    assert "mail+server+said+no" not in r.headers["location"].replace("%20", "+")
 
 
 def test_send_delivers_the_period_on_screen_not_always_this_week(app, client, monkeypatch):
@@ -499,6 +500,54 @@ def test_a_send_cannot_be_redirected_off_the_service(app, client, monkeypatch):
                                       "back": "https://evil.example/"},
                     follow_redirects=False)
     assert r.headers["location"].startswith("/connections?")
+
+
+def _failed_send(app, client, monkeypatch, reason, caplog):
+    from timesheet.service import auth, delivery
+    user = sign_in(app, client, delivery_channel="email", delivery_enabled=True,
+                   manager_email="boss@example.invalid")
+    monkeypatch.setattr(delivery, "send", lambda *a, **k: delivery.Delivery(
+        "email", False, target="boss@example.invalid", reason=reason))
+    caplog.set_level("INFO")
+    return client.post("/deliver", data={"csrf": auth.csrf_token(user.id)},
+                       follow_redirects=False)
+
+
+def test_a_failed_manual_send_does_not_put_the_connector_error_in_the_redirect(
+        app, client, monkeypatch, caplog):
+    r = _failed_send(app, client, monkeypatch, SECRET, caplog)
+    assert "error=" in r.headers["location"]
+    assert SECRET not in r.headers["location"]
+    assert SECRET in caplog.text  # the real reason still reaches the server log
+    assert "Traceback" not in caplog.text
+
+
+def test_an_unknown_failed_send_gets_the_generic_message(app, client, monkeypatch, caplog):
+    from urllib.parse import unquote
+    r = _failed_send(app, client, monkeypatch, '{"error": {"code": "x"}}', caplog)
+    assert unquote(r.headers["location"]).endswith(
+        "Sending failed. Check the server logs for details.")
+    assert "code" not in unquote(r.headers["location"])
+
+
+def test_a_missing_teams_scope_gets_its_fixed_actionable_message(
+        app, client, monkeypatch, caplog):
+    from urllib.parse import unquote
+    reason = "FORBIDDEN: Missing scope ChatMessage.Send on /v1/chats/42 {raw}"
+    r = _failed_send(app, client, monkeypatch, reason, caplog)
+    location = unquote(r.headers["location"].replace("+", " "))
+    assert "lacks the ChatMessage.Send permission" in location
+    assert "/v1/chats" not in location
+    assert "{raw}" not in location
+    assert reason in caplog.text
+
+
+def test_a_failed_send_message_is_shown_escaped_on_the_page(app, client, monkeypatch, caplog):
+    sign_in(app, client, delivery_channel="email", delivery_enabled=True,
+            manager_email="boss@example.invalid")
+    r = client.get("/?error=%3Cscript%3Ex%3C%2Fscript%3E")
+    assert "<script>x</script>" not in r.text
+    assert "&lt;script&gt;" in r.text
 
 
 def test_a_test_send_goes_to_the_account_holder_and_nobody_else(app, client, monkeypatch):

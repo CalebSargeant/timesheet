@@ -617,6 +617,40 @@ def _back_url(back: str, query: str, key: str, text: str) -> str:
     return f"{where}?{params}{key}={quote(text, safe='')}"
 
 
+# The failures a sender can act on, each with a fixed sentence. Matched on the
+# connector's reason (any of the needles, case-insensitive) and never shown as-is:
+# that text can carry an upstream JSON body or a config hint. Order matters — the
+# first match wins.
+_SEND_FAILURES = (
+    (("switched off",),
+     "Delivery is switched off for this account."),
+    (("ChatMessage.Send", "Missing scope"),
+     "Teams refused the message: the connector lacks the ChatMessage.Send permission. "
+     "Ask your administrator to grant it, or send by email."),
+    (("not connected",),
+     "Microsoft is not connected for this account. "
+     "Connect it on the Connections page and try again."),
+    (("no mail server",),
+     "This deployment has no mail server configured."),
+    (("no recipient",),
+     "No recipient is set for this delivery channel."),
+    (("held back",),
+     "Not sent: part of the week could not be read. The account holder has been told why."),
+)
+SEND_FAILED = "Sending failed. Check the server logs for details."
+
+
+def safe_send_message(result) -> str:
+    """A fixed, user-readable sentence for a send that did not go — never the reason."""
+    if result.sent:
+        return result.describe()
+    reason = (result.reason or "").lower()
+    for needles, text in _SEND_FAILURES:
+        if any(n.lower() in reason for n in needles):
+            return text
+    return SEND_FAILED
+
+
 @app.post("/deliver")
 def deliver_now(csrf: str = Form(default=""), period: str = Form(default="this-week"),
                 frm: str | None = Form(default=None, alias="from"),
@@ -645,8 +679,11 @@ def deliver_now(csrf: str = Form(default=""), period: str = Form(default="this-w
     # parameter — every error was being cut off at its first quote, which is how
     # `FORBIDDEN: Missing scope ChatMessage.Send` reached the page as
     # "teams_create_chat: {".
-    key = "message" if result.sent else "error"
-    return _redirect(_back_url(back, query, key, result.describe()))
+    if result.sent:
+        return _redirect(_back_url(back, query, "message", result.describe()))
+    # The reason goes to the server log only; the redirect carries a fixed sentence.
+    log.warning("manual send not delivered: %s", result.describe())
+    return _redirect(_back_url(back, query, "error", safe_send_message(result)))
 
 
 @app.post("/deliver/test")

@@ -28,14 +28,14 @@ import contextlib
 import logging
 import os
 from datetime import UTC, date, datetime, timedelta
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, quote_plus, urlparse
 from zoneinfo import ZoneInfo
 
 from fastapi import Cookie, FastAPI, Form, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ..collectors.github import GitHub
-from ..collectors.mcp_client import McpAuthError, McpError, McpSession
+from ..collectors.mcp_client import McpError, McpSession
 from ..config import Config
 from ..model import Day
 from ..periods import (
@@ -58,7 +58,7 @@ from .store import GITHUB, MICROSOFT, make_store
 log = logging.getLogger(__name__)
 # What a client sees on a failed Microsoft sign-in; the cause is only in the server log.
 GENERIC_MS_ERROR_TEXT = "Microsoft sign-in failed - try again"
-GENERIC_MS_ERROR = "Microsoft+sign-in+failed+-+try+again"
+GENERIC_MS_ERROR = quote_plus(GENERIC_MS_ERROR_TEXT)
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -531,7 +531,7 @@ def poll_microsoft(ts_session: str | None = Cookie(default=None)):
     user = _require(ts_session)
     try:
         done = mcp_connect.finish(_store, user.id)
-    except (McpAuthError, McpError):
+    except McpError:
         log.exception("the Microsoft sign-in could not be completed")
         return JSONResponse({"done": False, "error": GENERIC_MS_ERROR_TEXT})
     return JSONResponse({"done": bool(done)})

@@ -163,8 +163,10 @@ def send(user: User, days, meta: dict, *, session=None, mailer=None,
     try:
         m365_mcp.send_chat(target, text, session=session)
     except McpError as e:
-        log.warning("chat delivery to %s failed: %s", target, e)
-        return Delivery("chat", False, target=target, reason=str(e)[:200])
+        log.warning("chat delivery to %s failed: %s", target, e, exc_info=True)
+        return Delivery("chat", False, target=target,
+                        reason="Teams could not deliver the message; "
+                        "the server log has the detail.")
     return Delivery("chat", True, target=target)
 
 

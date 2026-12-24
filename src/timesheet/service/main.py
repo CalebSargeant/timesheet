@@ -28,14 +28,14 @@ import contextlib
 import logging
 import os
 from datetime import UTC, date, datetime, timedelta
-from urllib.parse import quote, quote_plus, urlparse
+from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
 
 from fastapi import Cookie, FastAPI, Form, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ..collectors.github import GitHub
-from ..collectors.mcp_client import McpError, McpSession
+from ..collectors.mcp_client import McpAuthError, McpError, McpSession
 from ..config import Config
 from ..model import Day
 from ..periods import (
@@ -56,9 +56,11 @@ from . import auth, crypto, delivery, mcp_connect, security, users, web
 from .store import GITHUB, MICROSOFT, make_store
 
 log = logging.getLogger(__name__)
-# What a client sees on a failed Microsoft sign-in; the cause is only in the server log.
-GENERIC_MS_ERROR_TEXT = "Microsoft sign-in failed - try again"
-GENERIC_MS_ERROR = quote_plus(GENERIC_MS_ERROR_TEXT)
+
+# Shown to the user when the MCP connector fails; the upstream detail (response
+# bodies, hosts, config hints) stays in the server log.
+MCP_FAILED = "Microsoft could not be reached. Try again; the server log has the detail."
+MCP_AUTH_FAILED = "The sign-in code expired or was refused. Start again."
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -519,9 +521,12 @@ def connect_microsoft(csrf: str = Form(default=""),
         return _redirect("/connections?error=SECRET_KEY+is+not+configured")
     try:
         pending = mcp_connect.start(_store, user.id)
+    except McpAuthError:
+        log.warning("Microsoft refused the sign-in start", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_AUTH_FAILED, safe='')}")
     except McpError:
-        log.exception("could not start the Microsoft sign-in")
-        return _redirect(f"/connections?error={GENERIC_MS_ERROR}")
+        log.warning("could not start the Microsoft connection", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_FAILED, safe='')}")
     return HTMLResponse(web.device_code(user, csrf=auth.csrf_token(user.id),
                                         **pending.public()))
 
@@ -531,9 +536,12 @@ def poll_microsoft(ts_session: str | None = Cookie(default=None)):
     user = _require(ts_session)
     try:
         done = mcp_connect.finish(_store, user.id)
+    except McpAuthError:
+        log.warning("Microsoft sign-in poll refused", exc_info=True)
+        return JSONResponse({"done": False, "error": MCP_AUTH_FAILED})
     except McpError:
-        log.exception("the Microsoft sign-in could not be completed")
-        return JSONResponse({"done": False, "error": GENERIC_MS_ERROR_TEXT})
+        log.warning("Microsoft sign-in poll failed", exc_info=True)
+        return JSONResponse({"done": False, "error": MCP_FAILED})
     return JSONResponse({"done": bool(done)})
 
 
@@ -546,9 +554,12 @@ def finish_microsoft(csrf: str = Form(default=""),
     try:
         if mcp_connect.finish(_store, user.id):
             return _redirect("/connections?message=Microsoft+connected")
+    except McpAuthError:
+        log.warning("Microsoft sign-in finish refused", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_AUTH_FAILED, safe='')}")
     except McpError:
-        log.exception("the Microsoft sign-in could not be completed")
-        return _redirect(f"/connections?error={GENERIC_MS_ERROR}")
+        log.warning("Microsoft sign-in finish failed", exc_info=True)
+        return _redirect(f"/connections?error={quote(MCP_FAILED, safe='')}")
     return _redirect("/connections?error=Not+approved+yet+-+try+again")
 
 

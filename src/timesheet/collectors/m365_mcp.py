@@ -284,8 +284,9 @@ def can_send(kind: str, session: McpSession | None = None) -> str:
     wanted = SEND_CHAT_SCOPES if kind == "chat" else SEND_MAIL_SCOPES
     try:
         have = set(granted_scopes(session))
-    except McpError as e:
-        return f"could not ask Microsoft what this connection may do: {e}"
+    except McpError:
+        log.warning("could not ask Microsoft what this connection may do", exc_info=True)
+        return "could not ask Microsoft what this connection may do"
     if have & set(wanted):
         return ""
     return (f"this Microsoft connection is read-only — it grants no "

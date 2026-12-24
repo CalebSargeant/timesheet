@@ -15,6 +15,7 @@ FIXTURE = json.loads(
     (Path(__file__).parent / "fixtures" / "week_2026-07-20.json").read_text(encoding="utf-8"))
 KEY = "a-test-secret-key-long-enough-to-be-accepted"
 ALICE = "github.com:1"
+SECRET = "secret internal detail /path/to/file.py"
 BOB = "github.com:2"
 
 
@@ -122,6 +123,52 @@ def test_a_callback_with_an_unsigned_state_is_refused(client):
     r = client.get("/auth/callback?code=x&state=forged", follow_redirects=False)
     assert r.status_code == 400
     assert "expired or was not issued here" in r.text
+
+
+def test_a_failed_sign_in_does_not_show_the_internal_error(app, client, monkeypatch, caplog):
+    from timesheet.service import auth
+    def boom(provider, code):
+        raise auth.AuthError(SECRET)
+    monkeypatch.setattr(auth, "exchange", boom)
+    r = client.get(f"/auth/callback?code=c&state={auth.make_state('/')}",
+                   follow_redirects=False)
+    assert r.status_code == 502
+    assert "Sign-in could not be completed" in r.text
+    assert SECRET not in r.text
+    assert "Traceback" not in r.text
+    assert "set-cookie" not in r.headers
+    assert SECRET in caplog.text  # the real reason still reaches the server log
+
+
+def test_a_refused_sign_in_does_not_show_the_internal_reason(app, client, monkeypatch, caplog):
+    from timesheet.service import auth
+    monkeypatch.setattr(auth, "exchange", lambda provider, code: {"access_token": "t"})
+    monkeypatch.setattr(auth, "identify", lambda provider, token: ("1", "a@example.com", []))
+    def deny(*args, **kwargs):
+        raise auth.NotAllowed(SECRET)
+    monkeypatch.setattr(auth, "upsert", deny)
+    caplog.set_level("INFO")
+    r = client.get(f"/auth/callback?code=c&state={auth.make_state('/')}",
+                   follow_redirects=False)
+    assert r.status_code == 403
+    assert "not admitted to this deployment" in r.text
+    assert SECRET not in r.text
+    assert "Traceback" not in r.text
+    assert "set-cookie" not in r.headers
+    assert SECRET in caplog.text
+    assert "Traceback" not in caplog.text  # a refusal is logged without a stack trace
+
+
+def test_a_failed_week_build_does_not_leak_the_exception(app, client, monkeypatch, caplog):
+    from timesheet.service import users
+    def boom(monday, cfg, sources):
+        raise Exception(SECRET)
+    monkeypatch.setattr(app, "collect", boom)
+    user = users.User(id=ALICE, login="alice", name="Alice", settings=users.defaults())
+    build = app._collect(user, None, date(2026, 7, 20), None)
+    assert build.problems == ("could not build this week; see the server log",)
+    assert SECRET not in " ".join(build.problems)
+    assert SECRET in caplog.text
 
 
 # --- the timesheet ---------------------------------------------------------

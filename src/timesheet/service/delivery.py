@@ -165,7 +165,8 @@ def send(user: User, days, meta: dict, *, session=None, mailer=None,
     except McpError as e:
         log.warning("chat delivery to %s failed: %s", target, e, exc_info=True)
         return Delivery("chat", False, target=target,
-                        reason="Teams could not deliver the message; the server log has the detail.")
+                        reason="Teams could not deliver the message; "
+                        "the server log has the detail.")
     return Delivery("chat", True, target=target)
 
 

@@ -424,6 +424,52 @@ def test_polling_says_not_yet_while_the_human_has_not_finished(app, client, monk
     assert client.get("/connect/microsoft/poll").json() == {"done": False}
 
 
+def test_a_failed_microsoft_connect_does_not_leak_the_exception(app, client, monkeypatch, caplog):
+    user = sign_in(app, client)
+    from timesheet.collectors import mcp_client
+    from timesheet.service import auth, mcp_connect
+    def boom(store, uid):
+        raise mcp_client.McpError("secret-internal-detail")
+    monkeypatch.setattr(mcp_connect, "start", boom)
+    r = client.post("/connect/microsoft", data={"csrf": auth.csrf_token(user.id)},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    assert quote(app.MCP_FAILED, safe="") in r.headers["location"]
+    assert "secret-internal-detail" not in r.headers["location"]
+    assert "secret-internal-detail" in caplog.text  # the real reason reaches the server log
+
+
+def test_a_failed_microsoft_poll_does_not_leak_the_exception(app, client, monkeypatch, caplog):
+    sign_in(app, client)
+    from timesheet.collectors import mcp_client
+    from timesheet.service import mcp_connect
+    def boom(store, uid):
+        raise mcp_client.McpAuthError("secret-internal-detail")
+    monkeypatch.setattr(mcp_connect, "finish", boom)
+    r = client.get("/connect/microsoft/poll")
+    assert r.status_code == 200
+    assert r.json() == {"done": False, "error": app.MCP_AUTH_FAILED}
+    assert "secret-internal-detail" not in r.text
+    assert "secret-internal-detail" in caplog.text
+
+
+def test_a_failed_microsoft_finish_does_not_leak_the_exception(app, client, monkeypatch, caplog):
+    user = sign_in(app, client)
+    from timesheet.collectors import mcp_client
+    from timesheet.service import auth, mcp_connect
+
+    def boom(store, uid):
+        raise mcp_client.McpError("secret-internal-detail")
+
+    monkeypatch.setattr(mcp_connect, "finish", boom)
+    r = client.post("/connect/microsoft/finish", data={"csrf": auth.csrf_token(user.id)},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    assert quote(app.MCP_FAILED, safe="") in r.headers["location"]
+    assert "secret-internal-detail" not in r.headers["location"]
+    assert "secret-internal-detail" in caplog.text
+
+
 def test_a_completed_sign_in_stores_the_token_encrypted(app, client, monkeypatch):
     user = sign_in(app, client)
     from timesheet.collectors import mcp_client
@@ -503,7 +549,8 @@ def test_send_now_reports_what_actually_happened(app, client, monkeypatch):
     r = client.post("/deliver", data={"csrf": auth.csrf_token(user.id)},
                     follow_redirects=False)
     assert "error=" in r.headers["location"]
-    assert "mail+server+said+no" in r.headers["location"].replace("%20", "+")
+    assert "Sending+failed" in r.headers["location"].replace("%20", "+")
+    assert "mail+server+said+no" not in r.headers["location"].replace("%20", "+")
 
 
 def test_send_delivers_the_period_on_screen_not_always_this_week(app, client, monkeypatch):
@@ -560,6 +607,86 @@ def test_a_send_cannot_be_redirected_off_the_service(app, client, monkeypatch):
                                       "back": "https://evil.example/"},
                     follow_redirects=False)
     assert r.headers["location"].startswith("/connections?")
+
+
+def _failed_send(app, client, monkeypatch, reason, caplog):
+    from timesheet.service import auth, delivery
+    user = sign_in(app, client, delivery_channel="email", delivery_enabled=True,
+                   manager_email="boss@example.invalid")
+    monkeypatch.setattr(delivery, "send", lambda *a, **k: delivery.Delivery(
+        "email", False, target="boss@example.invalid", reason=reason))
+    caplog.set_level("INFO")
+    return client.post("/deliver", data={"csrf": auth.csrf_token(user.id)},
+                       follow_redirects=False)
+
+
+def test_a_failed_manual_send_does_not_put_the_connector_error_in_the_redirect(
+        app, client, monkeypatch, caplog):
+    r = _failed_send(app, client, monkeypatch, SECRET, caplog)
+    assert "error=" in r.headers["location"]
+    assert SECRET not in r.headers["location"]
+    assert SECRET in caplog.text  # the real reason still reaches the server log
+    assert "Traceback" not in caplog.text
+
+
+def test_an_unknown_failed_send_gets_the_generic_message(app, client, monkeypatch, caplog):
+    from urllib.parse import unquote
+    r = _failed_send(app, client, monkeypatch, '{"error": {"code": "x"}}', caplog)
+    assert unquote(r.headers["location"]).endswith(
+        "Sending failed. Check the server logs for details.")
+    assert "code" not in unquote(r.headers["location"])
+
+
+def test_a_missing_teams_scope_gets_its_fixed_actionable_message(
+        app, client, monkeypatch, caplog):
+    from urllib.parse import unquote
+    reason = "FORBIDDEN: Missing scope ChatMessage.Send on /v1/chats/42 {raw}"
+    r = _failed_send(app, client, monkeypatch, reason, caplog)
+    location = unquote(r.headers["location"].replace("+", " "))
+    assert "lacks the ChatMessage.Send permission" in location
+    assert "/v1/chats" not in location
+    assert "{raw}" not in location
+    assert reason in caplog.text
+
+
+@pytest.mark.parametrize("reason,expected", [
+    ("delivery is switched off for this account", "switched off for this account"),
+    ("Teams delivery is switched off on this deployment \u2014 set TIMESHEET_CHAT=true only "
+     "if your tenant grants the connector ChatMessage.Send", "off on this deployment"),
+    ("FORBIDDEN: Missing scope ChatMessage.Send", "lacks the ChatMessage.Send"),
+    ("Microsoft is not connected for this account", "Microsoft is not connected"),
+    ("this deployment has no mail server configured", "no mail server configured"),
+    ("no recipient configured for email", "No recipient is set"),
+    ("held back, part of the week could not be read: Missing scope x; not connected",
+     "part of the week could not be read"),
+])
+def test_each_known_failure_gets_its_own_fixed_sentence(
+        app, client, monkeypatch, caplog, reason, expected):
+    from urllib.parse import unquote
+    r = _failed_send(app, client, monkeypatch, reason, caplog)
+    assert expected in unquote(r.headers["location"].replace("+", " "))
+
+
+def test_a_failed_send_message_is_shown_escaped_on_the_page(app, client):
+    sign_in(app, client, delivery_channel="email", delivery_enabled=True,
+            manager_email="boss@example.invalid")
+    r = client.get("/?error=%3Cscript%3Ex%3C%2Fscript%3E")
+    assert "<script>x</script>" not in r.text
+    assert "&lt;script&gt;" in r.text
+
+
+def test_a_successful_manual_send_still_reports_what_was_sent(app, client, monkeypatch):
+    from urllib.parse import unquote
+
+    from timesheet.service import auth, delivery
+    user = sign_in(app, client, delivery_channel="email", delivery_enabled=True,
+                   manager_email="boss@example.invalid")
+    d = delivery.Delivery("email", True, target="boss@example.invalid")
+    monkeypatch.setattr(delivery, "send", lambda *a, **k: d)
+    r = client.post("/deliver", data={"csrf": auth.csrf_token(user.id)},
+                    follow_redirects=False)
+    assert "message=" in r.headers["location"]
+    assert "boss@example.invalid" in unquote(r.headers["location"])
 
 
 def test_a_test_send_goes_to_the_account_holder_and_nobody_else(app, client, monkeypatch):

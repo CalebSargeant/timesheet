@@ -171,7 +171,8 @@ def test_a_failed_chat_send_is_reported_not_swallowed(monkeypatch, can_chat):
     user = _user(delivery_channel="chat", delivery_enabled=True,
                  manager_chat="boss@example.invalid")
     out = delivery.send(user, _days(), META, session=McpSession(tokens={"refresh_token": "r"}))
-    assert out.sent is False and "blocks app messages" in out.reason
+    assert out.sent is False and "server log" in out.reason
+    assert "blocks app messages" not in out.reason
 
 
 # --- telling "not configured" apart from "rejected" -------------------------

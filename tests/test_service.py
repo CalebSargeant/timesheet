@@ -770,3 +770,18 @@ def test_deleting_an_account_needs_the_word(app, client):
     client.post("/account/delete", data={"csrf": auth.csrf_token(user.id), "confirm": "DELETE"},
                 follow_redirects=False)
     assert app._store.get_user(ALICE) is None
+
+
+def test_a_settings_save_error_does_not_show_the_internal_error(app, client, monkeypatch, caplog):
+    from timesheet.service import auth, users
+    user = sign_in(app, client)
+    def boom(name, value):
+        raise ValueError(SECRET)
+    monkeypatch.setattr(users, "coerce", boom)
+    r = client.post("/settings", data={"csrf": auth.csrf_token(user.id), "day_start": "09:00"},
+                    follow_redirects=False)
+    assert r.status_code == 400
+    assert "could not be saved" in r.text
+    assert SECRET not in r.text
+    assert "Traceback" not in r.text
+    assert SECRET in caplog.text  # the real reason still reaches the server log

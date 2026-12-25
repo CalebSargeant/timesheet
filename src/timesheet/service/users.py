@@ -25,6 +25,7 @@ from .. import i18n
 
 log = logging.getLogger(__name__)
 
+
 class SettingError(ValueError):
     """A validation message this module wrote itself. Safe to show to the user."""
 

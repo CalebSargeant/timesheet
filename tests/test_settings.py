@@ -177,3 +177,27 @@ def test_every_env_backed_field_is_validated_like_a_form_value():
     """Same coercion as the settings page, so the two cannot drift."""
     d = users.defaults({"MIN_DAY_MINUTES": "999999"})   # out of bounds
     assert d["min_day_minutes"] == 480
+
+
+def test_an_internal_error_text_is_not_shown_to_the_user(monkeypatch, caplog):
+    """Only our own SettingError messages reach the form. Any other ValueError keeps
+    its text in the server log and the user sees a generic line."""
+    secret = "Traceback secret /srv/app/internal.py"
+
+    def boom(name, value):
+        raise ValueError(secret)
+
+    monkeypatch.setattr(users, "coerce", boom)
+    values, errors = users.clean({"day_start": "09:00"})
+    assert values == {}
+    assert errors == ["day_start could not be saved. Check the value and try again."]
+    assert secret not in " ".join(errors)
+    assert secret in caplog.text
+
+
+def test_a_bad_workday_gives_our_message_not_the_parser_error():
+    """int() on a non-number raises its own ValueError; the user gets our wording."""
+    values, errors = users.clean({"workdays": "mon,tue"})
+    assert "workdays" not in values
+    assert errors == ["workdays must be numbers 0 (Monday) to 6 (Sunday)"]
+    assert "invalid literal" not in " ".join(errors)

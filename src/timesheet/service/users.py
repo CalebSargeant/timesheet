@@ -25,6 +25,11 @@ from .. import i18n
 
 log = logging.getLogger(__name__)
 
+
+class SettingError(ValueError):
+    """A validation message this module wrote itself. Safe to show to the user."""
+
+
 DELIVERY_CHANNELS = ("none", "email", "chat")
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -126,7 +131,7 @@ def coerce(name: str, value: Any) -> Any:
     """One submitted value -> a safe stored value. Raises ValueError if it isn't."""
     spec = SETTINGS_BY_NAME.get(name)
     if spec is None:
-        raise ValueError(f"unknown setting {name!r}")
+        raise SettingError(f"unknown setting {name!r}")
 
     if spec.kind == "bool":
         return _as_bool(value)
@@ -135,9 +140,9 @@ def coerce(name: str, value: Any) -> Any:
         try:
             n = int(str(value).strip())
         except (TypeError, ValueError) as e:
-            raise ValueError(f"{name} must be a whole number") from e
+            raise SettingError(f"{name} must be a whole number") from e
         if not (spec.low <= n <= spec.high):
-            raise ValueError(f"{name} must be between {spec.low} and {spec.high}")
+            raise SettingError(f"{name} must be between {spec.low} and {spec.high}")
         return n
 
     if spec.kind == "days":
@@ -145,16 +150,19 @@ def coerce(name: str, value: Any) -> Any:
             parts = [p for p in re.split(r"[,\s]+", value.strip()) if p]
         else:
             parts = list(value or [])
-        out = sorted({int(p) for p in parts})
+        try:
+            out = sorted({int(p) for p in parts})
+        except (TypeError, ValueError) as e:
+            raise SettingError("workdays must be numbers 0 (Monday) to 6 (Sunday)") from e
         if any(d < 0 or d > 6 for d in out):
-            raise ValueError("workdays must be numbers 0 (Monday) to 6 (Sunday)")
+            raise SettingError("workdays must be numbers 0 (Monday) to 6 (Sunday)")
         return tuple(out)
 
     text = str(value or "").strip()
 
     if spec.kind == "time":
         if not _HHMM.match(text):
-            raise ValueError(f"{name} must look like 08:30")
+            raise SettingError(f"{name} must look like 08:30")
         return text
 
     if spec.kind == "tz":
@@ -163,7 +171,7 @@ def coerce(name: str, value: Any) -> Any:
         try:
             ZoneInfo(text)
         except (ZoneInfoNotFoundError, ValueError, KeyError) as e:
-            raise ValueError(f"{text!r} is not a known time zone") from e
+            raise SettingError(f"{text!r} is not a known time zone") from e
         return text
 
     if spec.kind == "locale":
@@ -171,18 +179,18 @@ def coerce(name: str, value: Any) -> Any:
 
     if spec.kind == "choice":
         if text not in spec.choices:
-            raise ValueError(f"{name} must be one of {', '.join(spec.choices)}")
+            raise SettingError(f"{name} must be one of {', '.join(spec.choices)}")
         return text
 
     if spec.kind == "email":
         if not text:
             return ""
         if not _EMAIL.match(text) or len(text) > spec.max_len:
-            raise ValueError(f"{name} must be an email address")
+            raise SettingError(f"{name} must be an email address")
         return text
 
     if len(text) > spec.max_len:
-        raise ValueError(f"{name} is too long (max {spec.max_len})")
+        raise SettingError(f"{name} is too long (max {spec.max_len})")
     return text
 
 
@@ -195,8 +203,12 @@ def clean(submitted: dict) -> tuple[dict, list[str]]:
             continue
         try:
             out[name] = coerce(name, raw)
-        except ValueError as e:
+        except SettingError as e:
             errors.append(str(e))
+        except ValueError:
+            # Not one of our own validation messages: keep the detail server-side only.
+            log.exception("could not store setting %r", name)
+            errors.append(f"{name} could not be saved. Check the value and try again.")
     # An unchecked checkbox is absent from a form post rather than false, so any
     # boolean the form could have carried has to be read as false when missing.
     return out, errors

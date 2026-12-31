@@ -8,11 +8,11 @@ Values come from the environment. Reconstruction defaults in the last groups are
 
 ## Web service
 
-The service refuses to start without `SECRET_KEY`. The other three are required as soon as anyone tries to sign in.
+The service starts without `SECRET_KEY`, but nobody can sign in and no credential is stored until it is set (at least 16 characters). The GitHub OAuth variables are required before anyone can sign in.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
-| `SECRET_KEY` | string | none | Signs sessions and encrypts all stored tokens with AES-256-GCM. Without it the service refuses to store any credential. Generate one: `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
+| `SECRET_KEY` | string | none | Signs sessions and encrypts all stored tokens with AES-256-GCM. Must be at least 16 characters. Without it the service refuses to store any credential. Generate one: `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
 | `PUBLIC_URL` | string | `http://localhost:8000` | The base URL the service is reachable at. Sets the OAuth callback to `<PUBLIC_URL>/auth/callback`, makes session cookies `Secure` when the scheme is `https`, and appears in delivered messages. |
 | `GITHUB_OAUTH_CLIENT_ID` | string | none | GitHub OAuth app client ID. Register the app at **Settings → Developer settings → OAuth Apps** with `<PUBLIC_URL>/auth/callback` as the callback URL. |
 | `GITHUB_OAUTH_CLIENT_SECRET` | string | none | GitHub OAuth app client secret. |
@@ -46,6 +46,11 @@ The default sign-in path. Each person connects their own account from the **Conn
 | `M365_MCP_INBOX_FOLDER` | string | `Inbox` | Mailbox folder to read as received mail. |
 | `M365_MCP_TOKEN_CACHE` | path | `~/.m365-mcp-token.json` | Where the MCP connector writes its refresh token. This file is a standing credential: set a path that survives restarts and is not world-readable. In containers, use a path on a persistent volume. |
 | `M365_MCP_TOKEN_JSON` | string | (none) | Inline JSON token, as an alternative to the cache file. Used in environments where writing a file is not possible. |
+| `M365_MCP_TOKEN_SEED` | string | (none) | A read-only token file to seed the writable cache from, once, when a cache is given. Entra rotates the refresh token on every use, so the cache itself must stay writable. |
+| `M365_MCP_URL` | string | `https://microsoft365.mcp.claude.com/mcp` | The MCP connector endpoint. Change it only if your connector is hosted elsewhere. |
+| `M365_MCP_CLIENT_ID` | string | `08ad6f98-a4f8-4635-bb8d-f1a3044760f0` | Entra application client ID the device-code sign-in uses. |
+| `M365_MCP_SCOPE` | string | `api://07c030f6-5743-41b7-ba00-0a6e85f37c17/access_as_user offline_access` | Scope requested at sign-in. |
+| `M365_MCP_CHAT_SENDER` | string | (none) | Display name used to pick out your own chat messages. When unset, the connector's view of the signed-in user's display name is used. |
 
 ## Microsoft 365: direct Graph connector (alternative calendar source)
 
@@ -61,6 +66,7 @@ The Graph connector gives calendar events only: no mail, no chat. Use it when th
 | `M365_TENANT` | string | (none) | Entra tenant ID or domain. When absent, the domain part of `M365_UPN` is used; if that is also absent, `organizations` is used. |
 | `M365_UPN` | string | (none) | User principal name. The domain part is used as the Entra authority when `M365_TENANT` is not set. |
 | `M365_TOKEN_CACHE` | path | `m365.token.json` | Where the Graph connector writes its token. |
+| `M365_FLOW` | path | `m365_flow.json` | Where the Graph connector keeps the pending device-code flow between starting the sign-in and finishing it. |
 
 ## Single-user / CLI
 
@@ -91,6 +97,8 @@ The values below are starting defaults for every new account. Each account overr
 | `INCLUDE_EMAIL` | bool | `true` | Credit sent and received mail. |
 | `INCLUDE_CHAT` | bool | `true` | Credit chat messages sent. |
 
+Working days have no environment variable. Each account sets them under **Settings** as day numbers from `0` (Monday) to `6` (Sunday), and the default is Monday to Friday (`0,1,2,3,4`).
+
 ## Scheduled job
 
 | Variable | Type | Default | Description |
@@ -119,7 +127,7 @@ Mail belongs to the deployment, not to any individual account. Set `REPORT_EMAIL
 
 ## AI label polish
 
-Optional. When `LLM_MODEL` is empty the deterministic rule-based summariser runs instead. AI label polish only ever runs in the background refresh, never during a web request.
+Optional. AI is used only when `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` are all set. Otherwise the deterministic rule-based summariser runs instead. AI label polish only ever runs in the background refresh, never during a web request.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
